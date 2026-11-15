@@ -2,6 +2,7 @@ package com.shuaiqiu.fuckets100.component.material
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -24,11 +25,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -75,9 +80,6 @@ private val ThumbHeight = 46.dp
 private val ThumbCorner = 23.dp
 private val ThumbCenterY = 42.dp
 
-/** 块内内容的放大倍数：图标与文字整体被放大，保持扁平不变形。 */
-private const val ThumbContentScale = 1.12f
-
 private val NavGlyph = 21.dp
 private val NavIconOffset = (-6).dp
 private val NavLabelSize = 11.sp
@@ -85,8 +87,8 @@ private val NavLabelSize = 11.sp
 /**
  * 扁平的液态玻璃底栏。
  *
- * 选中位置是一枚半透明白色高光，夹在磨砂胶囊与页签之间，图标保持清晰；
- * 长按底栏可左右拖动高光，松手吸附到最近的页签。
+ * 选中位置是一枚悬浮的液态玻璃块：静止时内部内容轻微放大，长按拖动时
+ * 玻璃块弹起、边缘产生折射与色散；松手吸附到最近的页签。
  */
 @Composable
 internal fun LiquidGlassBottomBar(
@@ -120,6 +122,14 @@ internal fun LiquidGlassBottomBar(
         val lensIndex = remember { Animatable(selected.toFloat()) }
         var dragX by remember { mutableFloatStateOf(Float.NaN) }
         val scope = rememberCoroutineScope()
+        // 手指按住或拖动时玻璃块弹起并露出折射与色散。
+        var pressing by remember { mutableStateOf(false) }
+        var dragging by remember { mutableStateOf(false) }
+        val press = animateFloatAsState(
+            targetValue = if (pressing || dragging) 1f else 0f,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "liquidPress",
+        )
 
         LaunchedEffect(selected) {
             lensIndex.animateTo(
@@ -132,23 +142,39 @@ internal fun LiquidGlassBottomBar(
         }
 
         LiquidGlassSurface(
-            lensRect = {
+            thumbRect = {
                 val centerX = if (dragX.isFinite()) dragX else (lensIndex.value + 0.5f) * slotWidthPx
+                val grow = 1f + 0.20f * press.value
+                val halfWidth = thumbHalfWidthPx * grow
+                val halfHeight = thumbHalfHeightPx * grow
                 Rect(
-                    left = centerX - thumbHalfWidthPx,
-                    top = thumbCenterYPx - thumbHalfHeightPx,
-                    right = centerX + thumbHalfWidthPx,
-                    bottom = thumbCenterYPx + thumbHalfHeightPx,
+                    left = centerX - halfWidth,
+                    top = thumbCenterYPx - halfHeight,
+                    right = centerX + halfWidth,
+                    bottom = thumbCenterYPx + halfHeight,
                 )
             },
             cornerRadius = ThumbCorner,
-            contentScale = ThumbContentScale,
+            contentScale = { 1.06f + 0.16f * press.value },
+            pressProgress = { press.value },
             modifier = Modifier
                 .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        pressing = true
+                        try {
+                            waitForUpOrCancellation()
+                        } finally {
+                            pressing = false
+                        }
+                    }
+                }
                 .pointerInput(items.size, slotWidthPx) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { offset ->
                             dragX = offset.x.coerceIn(slotWidthPx / 2f, contentWidthPx - slotWidthPx / 2f)
+                            dragging = true
                         },
                         onDrag = { change, amount ->
                             change.consume()
@@ -160,6 +186,7 @@ internal fun LiquidGlassBottomBar(
                                 .toInt()
                                 .coerceIn(0, items.lastIndex)
                             onSelect(target)
+                            dragging = false
                             scope.launch {
                                 lensIndex.snapTo(target.toFloat())
                                 dragX = Float.NaN
@@ -171,6 +198,7 @@ internal fun LiquidGlassBottomBar(
                         },
                         onDragCancel = {
                             val target = selected
+                            dragging = false
                             scope.launch {
                                 lensIndex.snapTo(target.toFloat())
                                 dragX = Float.NaN
