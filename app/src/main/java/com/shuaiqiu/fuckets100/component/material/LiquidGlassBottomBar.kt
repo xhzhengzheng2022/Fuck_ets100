@@ -80,7 +80,7 @@ private val ThumbHeight = 46.dp
 private val ThumbCorner = 23.dp
 private val ThumbCenterY = 42.dp
 
-private val NavGlyph = 21.dp
+private val NavGlyph = 22.dp
 private val NavIconOffset = (-6).dp
 private val NavLabelSize = 11.sp
 
@@ -265,7 +265,7 @@ private fun NavRow(
                     imageVector = if (isSelected) item.selectedIcon else item.icon,
                     contentDescription = null,
                     tint = if (isSelected) {
-                        colors.onSurface
+                        colors.primary
                     } else {
                         colors.onSurface.copy(alpha = 0.72f)
                     },
@@ -276,12 +276,12 @@ private fun NavRow(
                 Text(
                     text = item.label,
                     fontSize = NavLabelSize,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Visible,
                     color = if (isSelected) {
-                        colors.onSurface
+                        colors.primary
                     } else {
                         colors.onSurface.copy(alpha = 0.66f)
                     },
