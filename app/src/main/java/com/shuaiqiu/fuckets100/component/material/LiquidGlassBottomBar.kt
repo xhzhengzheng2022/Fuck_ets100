@@ -1,9 +1,12 @@
 package com.shuaiqiu.fuckets100.component.material
 
+import android.provider.Settings
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,31 +28,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -58,8 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-import com.shuaiqiu.fuckets100.component.material.liquidglass.LiquidGlassSurface
 
 /** 液态玻璃导航栏的单个条目。 */
 internal data class LiquidNavItem(
@@ -68,27 +57,28 @@ internal data class LiquidNavItem(
     val selectedIcon: ImageVector,
 )
 
+/** iOS 页签栏高度 49pt，Android 上按 58dp 落地，正好满足 48dp 触控底线。 */
 private val BarHeight = 58.dp
 private val BarCorner = 29.dp
 
-/** 胶囊上下留出的空间，给阴影用。 */
-private val OverlayPadding = 10.dp
+/** 页签栏浮在内容之上，左右留出安全间距。 */
+private val BarHorizontalInset = 16.dp
+private val BarVerticalInset = 6.dp
 
-/** 玻璃块刚好盖住图标与文字，比胶囊矮一圈，宽度拉到 72dp。 */
-private val ThumbWidth = 72.dp
-private val ThumbHeight = 46.dp
-private val ThumbCorner = 23.dp
-private val ThumbCenterY = 42.dp
+private val IndicatorInset = 6.dp
+private val IndicatorCorner = 23.dp
 
-private val NavGlyph = 22.dp
-private val NavIconOffset = (-6).dp
-private val NavLabelSize = 11.sp
+private val NavGlyph = 24.dp
+private val NavLabelSize = 10.sp
 
 /**
- * 扁平的液态玻璃底栏。
+ * 液态玻璃页签栏（按 HIG「Materials → Liquid Glass」与「Tab bars」重做）。
  *
- * 选中位置是一枚悬浮的液态玻璃块：静止时内部内容轻微放大，长按拖动时
- * 玻璃块弹起、边缘产生折射与色散；松手吸附到最近的页签。
+ * - 整条栏是一层 regular 材质：半透明表面 + 顶亮底暗的玻璃边 + 柔和投影，
+ *   不叠加第二层玻璃，也不放大或扭曲内容；
+ * - 选中态用强调色 + 一枚淡色指示胶囊，与 HIG「选中页签使用 accent 色」一致；
+ * - 文案常显、四个页签、图标 24dp，满足页签栏的导航语义；
+ * - 系统开启高对比文字时退化为不透明表面，保证可读性。
  */
 @Composable
 internal fun LiquidGlassBottomBar(
@@ -99,8 +89,30 @@ internal fun LiquidGlassBottomBar(
 ) {
     if (items.isEmpty()) return
 
+    val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
+    val context = LocalContext.current
     val selected = selectedIndex.coerceIn(0, items.lastIndex)
+
+    val opaqueSurface = remember(context) {
+        runCatching {
+            Settings.Secure.getInt(
+                context.contentResolver,
+                "high_text_contrast_enabled",
+                0,
+            ) == 1
+        }.getOrDefault(false)
+    }
+
+    val shape = RoundedCornerShape(BarCorner)
+    val indicator = animateFloatAsState(
+        targetValue = selected.toFloat(),
+        animationSpec = spring(
+            dampingRatio = 0.86f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "tabIndicator",
+    )
 
     BoxWithConstraints(
         modifier = modifier
@@ -108,236 +120,104 @@ internal fun LiquidGlassBottomBar(
             .windowInsetsPadding(
                 WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
             )
-            .padding(horizontal = 18.dp)
-            .height(BarHeight + OverlayPadding * 2),
+            .padding(horizontal = BarHorizontalInset, vertical = BarVerticalInset)
+            .height(BarHeight),
         contentAlignment = Alignment.Center,
     ) {
-        val contentWidthPx = with(density) { maxWidth.toPx() }
-        val slotWidthPx = contentWidthPx / items.size
-        val thumbHalfWidthPx = with(density) { ThumbWidth.toPx() } / 2f
-        val thumbHalfHeightPx = with(density) { ThumbHeight.toPx() } / 2f
-        val thumbCenterYPx = with(density) { ThumbCenterY.toPx() }
-
-        // 镜头位置：点击切换时用弹簧，长按拖动时直接跟随手指。
-        val lensIndex = remember { Animatable(selected.toFloat()) }
-        var dragX by remember { mutableFloatStateOf(Float.NaN) }
-        val scope = rememberCoroutineScope()
-        // 手指按住或拖动时玻璃块弹起并露出折射与色散。
-        var pressing by remember { mutableStateOf(false) }
-        var dragging by remember { mutableStateOf(false) }
-        val press = animateFloatAsState(
-            targetValue = if (pressing || dragging) 1f else 0f,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "liquidPress",
+        val slotWidthPx = with(density) { maxWidth.toPx() } / items.size
+        val indicatorInsetPx = with(density) { IndicatorInset.toPx() }
+        val indicatorCornerPx = with(density) { IndicatorCorner.toPx() }
+        val surfaceColor = if (opaqueSurface) {
+            colors.surface
+        } else {
+            colors.surface.copy(alpha = 0.82f)
+        }
+        val rimBrush = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (opaqueSurface) 0.30f else 0.55f),
+            0.35f to Color.White.copy(alpha = 0.10f),
+            1f to colors.outlineVariant.copy(alpha = 0.35f),
         )
 
-        LaunchedEffect(selected) {
-            lensIndex.animateTo(
-                targetValue = selected.toFloat(),
-                animationSpec = spring(
-                    dampingRatio = 0.8f,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            )
-        }
-
-        LiquidGlassSurface(
-            thumbRect = {
-                val centerX = if (dragX.isFinite()) dragX else (lensIndex.value + 0.5f) * slotWidthPx
-                val grow = 1f + 0.20f * press.value
-                val halfWidth = thumbHalfWidthPx * grow
-                val halfHeight = thumbHalfHeightPx * grow
-                Rect(
-                    left = centerX - halfWidth,
-                    top = thumbCenterYPx - halfHeight,
-                    right = centerX + halfWidth,
-                    bottom = thumbCenterYPx + halfHeight,
-                )
-            },
-            cornerRadius = ThumbCorner,
-            contentScale = { 1.06f + 0.16f * press.value },
-            pressProgress = { press.value },
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        pressing = true
-                        try {
-                            waitForUpOrCancellation()
-                        } finally {
-                            pressing = false
-                        }
+                .shadow(
+                    elevation = 14.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.10f),
+                    spotColor = Color.Black.copy(alpha = 0.16f),
+                )
+                .clip(shape)
+                .background(surfaceColor)
+                .border(width = 1.dp, brush = rimBrush, shape = shape),
+        ) {
+            // 选中指示：一层淡色标准材质，而不是第二块玻璃。
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val inset = indicatorInsetPx
+                val left = (indicator.value + 0.5f) * slotWidthPx - (slotWidthPx - inset * 2f) / 2f
+                drawRoundRect(
+                    color = colors.primary.copy(alpha = 0.14f),
+                    topLeft = Offset(left, inset),
+                    size = Size(slotWidthPx - inset * 2f, size.height - inset * 2f),
+                    cornerRadius = CornerRadius(indicatorCornerPx),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.forEachIndexed { index, item ->
+                    val isSelected = index == selected
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .semantics { contentDescription = item.label }
+                            .selectable(
+                                selected = isSelected,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onSelect(index) },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) item.selectedIcon else item.icon,
+                            contentDescription = null,
+                            tint = if (isSelected) {
+                                colors.primary
+                            } else {
+                                colors.onSurfaceVariant
+                            },
+                            modifier = Modifier
+                                .size(NavGlyph)
+                                .align(Alignment.Center)
+                                .offset(y = (-6).dp),
+                        )
+                        Text(
+                            text = item.label,
+                            fontSize = NavLabelSize,
+                            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
+                            color = if (isSelected) {
+                                colors.primary
+                            } else {
+                                colors.onSurfaceVariant
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 7.dp),
+                        )
                     }
                 }
-                .pointerInput(items.size, slotWidthPx) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { offset ->
-                            dragX = offset.x.coerceIn(slotWidthPx / 2f, contentWidthPx - slotWidthPx / 2f)
-                            dragging = true
-                        },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            dragX = (dragX + amount.x)
-                                .coerceIn(slotWidthPx / 2f, contentWidthPx - slotWidthPx / 2f)
-                        },
-                        onDragEnd = {
-                            val target = (dragX / slotWidthPx)
-                                .toInt()
-                                .coerceIn(0, items.lastIndex)
-                            onSelect(target)
-                            dragging = false
-                            scope.launch {
-                                lensIndex.snapTo(target.toFloat())
-                                dragX = Float.NaN
-                                lensIndex.animateTo(
-                                    targetValue = target.toFloat(),
-                                    animationSpec = spring(),
-                                )
-                            }
-                        },
-                        onDragCancel = {
-                            val target = selected
-                            dragging = false
-                            scope.launch {
-                                lensIndex.snapTo(target.toFloat())
-                                dragX = Float.NaN
-                            }
-                        },
-                    )
-                },
-            background = {
-                FrostedCapsule(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .fillMaxWidth()
-                        .height(BarHeight),
-                )
-            },
-            content = {
-                NavRow(
-                    items = items,
-                    selected = selected,
-                    onSelect = onSelect,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .fillMaxWidth()
-                        .height(BarHeight),
-                )
-            },
-        )
-    }
-}
-
-/** 四个页签。 */
-@Composable
-private fun NavRow(
-    items: List<LiquidNavItem>,
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        items.forEachIndexed { index, item ->
-            val isSelected = index == selected
-            val interactionSource = remember { MutableInteractionSource() }
-            val itemModifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .semantics { contentDescription = item.label }
-                .selectable(
-                    selected = isSelected,
-                    interactionSource = interactionSource,
-                    indication = null,
-                    role = Role.Tab,
-                    onClick = { onSelect(index) },
-                )
-
-            Box(
-                modifier = itemModifier,
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (isSelected) item.selectedIcon else item.icon,
-                    contentDescription = null,
-                    tint = if (isSelected) {
-                        colors.primary
-                    } else {
-                        colors.onSurface.copy(alpha = 0.72f)
-                    },
-                    modifier = Modifier
-                        .offset(y = NavIconOffset)
-                        .size(NavGlyph),
-                )
-                Text(
-                    text = item.label,
-                    fontSize = NavLabelSize,
-                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Visible,
-                    color = if (isSelected) {
-                        colors.primary
-                    } else {
-                        colors.onSurface.copy(alpha = 0.66f)
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 5.dp),
-                )
             }
         }
     }
-}
-
-/** 底栏的磨砂胶囊底：半透明表面色 + 顶部高光 + 白色玻璃边 + 下方柔和投影。 */
-@Composable
-private fun FrostedCapsule(modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier = modifier.drawWithCache {
-            val shape = RoundedCornerShape(BarCorner)
-            val outline = shape.createOutline(size, layoutDirection, this)
-            val path = Path().apply { addOutline(outline) }
-            val fill = Brush.verticalGradient(
-                0f to colors.surface.copy(alpha = 0.78f),
-                0.14f to colors.surface.copy(alpha = 0.66f),
-                0.55f to colors.surface.copy(alpha = 0.62f),
-                1f to colors.surface.copy(alpha = 0.74f),
-            )
-            val sheen = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.34f),
-                0.20f to Color.White.copy(alpha = 0.08f),
-                0.46f to Color.Transparent,
-            )
-            val rim = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.92f),
-                0.16f to Color.White.copy(alpha = 0.18f),
-                0.68f to colors.outlineVariant.copy(alpha = 0.10f),
-                1f to colors.outlineVariant.copy(alpha = 0.38f),
-            )
-            val rimStroke = Stroke(width = 1.dp.toPx())
-            val shadowBrush = Brush.radialGradient(
-                0f to Color.Black.copy(alpha = 0.12f),
-                0.62f to Color.Black.copy(alpha = 0.05f),
-                1f to Color.Transparent,
-                center = Offset(size.width / 2f, size.height * 1.06f),
-                radius = size.width * 0.56f,
-            )
-            onDrawBehind {
-                drawOval(
-                    brush = shadowBrush,
-                    topLeft = Offset(size.width * 0.10f, size.height * 0.86f),
-                    size = Size(size.width * 0.80f, size.height * 0.62f),
-                )
-                drawPath(path, fill)
-                drawPath(path, sheen)
-                drawPath(path, rim, style = rimStroke)
-            }
-        },
-    ) {}
 }
